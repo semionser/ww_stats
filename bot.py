@@ -61,6 +61,7 @@ COOLDOWN = 60  # сек.: чаще одного раза в минуту не д
 DAILY_TRIES, DAILY_RETRY = 6, 600   # итог за вчера: если Ozon не ответил, ещё 5 попыток раз в 10 мин
 OZON_DOWN_WARN = 3600               # Ozon не отвечает час подряд — один раз пишем в группу
 OZON_NEW_RUNNER = 20 * 60           # Ozon молчит 20 мин — заканчиваем смену раньше, следующая придёт на новом раннере
+OZON_FAILS_NEW_RUNNER = 3           # или 3 запроса подряд не прошли даже с повторами — тоже
 TG_LIMIT = 4000                     # Telegram режет сообщения длиннее 4096 символов
 # Кто подписывает УПД — только из секрета UPD_SIGNER, в коде нет. Один подписант или список:
 # {"id": ..., "username": ..., "name": ...}  или  [{...}, {...}]
@@ -1124,6 +1125,20 @@ def delete_last():
     log.info('delete_last: nothing deleted')
 
 
+def ozon_stuck():
+    """Ozon не отвечает этому раннеру: 20+ минут ни одного ответа или 3 запроса подряд не прошли даже с повторами.
+    Так уже было дважды (19.11 и 29.11), а новый раннер GitHub сразу работал. Заканчиваем смену, следующая стартует
+    через секунды на другой машине. Если Ozon лёг целиком, это просто повторится."""
+    if STOP.is_set():
+        return True
+    silent = time.time() - ozon_data.LAST_OK[0] >= OZON_NEW_RUNNER
+    if silent or ozon_data.FAILS[0] >= OZON_FAILS_NEW_RUNNER:
+        log.warning('ozon %s, ending shift for a fresh runner', 'silent 20 min' if silent else 'failed 3 times in a row')
+        STOP.set()
+        return True
+    return False
+
+
 def urgent_watch():
     time.sleep(30)
     try:
@@ -1135,6 +1150,8 @@ def urgent_watch():
             check_urgent()
         except Exception as e:
             log.error('urgent: %s', why(e))
+        if ozon_stuck():
+            return
         time.sleep(URGENT_EVERY)
 
 
@@ -1181,11 +1198,8 @@ def watcher():
             ozon_health(ok)
         except Exception as e:
             log.error('health: %s', why(e))
-        # Ozon молчит 20+ минут: бывает, что не отвечает именно этому раннеру GitHub. Заканчиваем смену,
-        # следующая стартует через секунды на другой машине. Если Ozon лёг целиком, это просто повторится.
-        if time.time() - ozon_data.LAST_OK[0] >= OZON_NEW_RUNNER:
-            log.warning('ozon silent 20 min, ending shift for a fresh runner')
-            STOP.set(); return
+        if ozon_stuck():
+            return
         time.sleep(WATCH_EVERY)
 
 

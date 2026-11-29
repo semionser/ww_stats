@@ -3,6 +3,7 @@ import json, os, time, datetime, collections, urllib.request, urllib.error
 
 API = 'https://api-seller.ozon.ru'
 LAST_OK = [time.time()]  # когда Ozon последний раз ответил: бот сменяет раннер, если Ozon долго молчит
+FAILS = [0]              # сколько запросов подряд не прошли даже после 5 попыток
 MSK = datetime.timedelta(hours=3)
 
 
@@ -27,17 +28,22 @@ def call(path, body):
     for i in range(5):
         try:
             req = urllib.request.Request(API + path, data=json.dumps(body).encode(), headers=hdr, method='POST')
-            with urllib.request.urlopen(req, timeout=60) as r:
+            with urllib.request.urlopen(req, timeout=25) as r:  # раньше 60 с: зависший запрос держал /now по 5 минут
                 d = json.loads(r.read())
-            LAST_OK[0] = time.time()
+            LAST_OK[0] = time.time(); FAILS[0] = 0
             return d
         except urllib.error.HTTPError as e:
             err = f'{e.code}'
             if e.code in (401, 403):
                 break
+        except urllib.error.URLError as e:  # тип причины и код ошибки ОС (таймаут, DNS, сброс), без адресов
+            r = e.reason
+            err = f'URLError {type(r).__name__}' + (f' {r.errno}' if getattr(r, 'errno', None) is not None else '')
         except Exception as e:
             err = type(e).__name__
         time.sleep(2 * (i + 1))
+    if not (err.isdigit() and 400 <= int(err) < 500 and err != '429'):  # 4xx на конкретный запрос — не про связь
+        FAILS[0] += 1
     raise RuntimeError(f'Ozon API {path}: {err}')
 
 
