@@ -62,6 +62,7 @@ DAILY_TRIES, DAILY_RETRY = 6, 600   # итог за вчера: если Ozon н
 OZON_DOWN_WARN = 3600               # Ozon не отвечает час подряд — один раз пишем в группу
 OZON_NEW_RUNNER = 20 * 60           # Ozon молчит 20 мин — заканчиваем смену раньше, следующая придёт на новом раннере
 OZON_FAILS_NEW_RUNNER = 3           # или 3 запроса подряд не прошли даже с повторами — тоже
+HANDOVER_MAX = 3                    # столько смен подряд можно сразу передать дальше, если Ozon не отвечает на старте
 TG_LIMIT = 4000                     # Telegram режет сообщения длиннее 4096 символов
 # Кто подписывает УПД — только из секрета UPD_SIGNER, в коде нет. Один подписант или список:
 # {"id": ..., "username": ..., "name": ...}  или  [{...}, {...}]
@@ -1139,6 +1140,25 @@ def ozon_stuck():
     return False
 
 
+def ozon_ok_at_start():
+    """Ozon отвечает этой машине? Бывает, что раннер GitHub с первой минуты не достучится до Ozon, а соседний
+    работает (19.11, 29.11, 02.12). Тогда сразу отдаём смену следующей (job next запустит её через секунды).
+    Если так вышло HANDOVER_MAX раз подряд, похоже, лёг сам Ozon: работаем как есть, тревога «Ozon не отвечает» придёт."""
+    d = str(msk_now().date())
+    try:
+        ozon_call('/v1/finance/balance', {"date_from": d, "date_to": d})
+        ok = True
+    except Exception as e:
+        ok = False; log.warning('ozon at start: %s', why(e))
+    with slock:
+        st = load_state(); n = 0 if ok else st.get('handover', 0) + 1
+        st['handover'] = n; save_state(st)
+    if not ok and n <= HANDOVER_MAX:
+        log.warning('ozon unreachable at start, handing over to a fresh runner (%s/%s)', n, HANDOVER_MAX)
+        return False
+    return True
+
+
 def urgent_watch():
     time.sleep(30)
     try:
@@ -1296,6 +1316,8 @@ def main():
                 st['join_warned'] = today; save_state(st)
         if warn:
             tg('sendMessage', {'chat_id': CHAT_ID, 'text': '⚠️ Бота сейчас можно добавить в любую группу. Закройте это: @BotFather → /setjoingroups → выбрать бота → Disable.'})
+    if not ozon_ok_at_start():
+        return
     demo = set((os.environ.get('DEMO') or '').split('+'))  # можно несколько: supply_acceptance+upd
     if 'supply_acceptance' in demo:
         send_demo_acceptance()
