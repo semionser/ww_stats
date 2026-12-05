@@ -4,6 +4,7 @@ import json, os, time, datetime, collections, urllib.request, urllib.error
 API = 'https://api-seller.ozon.ru'
 LAST_OK = [time.time()]  # когда Ozon последний раз ответил: бот сменяет раннер, если Ozon долго молчит
 FAILS = [0]              # сколько запросов подряд не прошли даже после 5 попыток
+FAIL_TIMES = []          # когда запросы не прошли даже после 5 попыток (ошибки связи, 5xx, 429)
 MSK = datetime.timedelta(hours=3)
 
 
@@ -44,6 +45,7 @@ def call(path, body):
         time.sleep(2 * (i + 1))
     if not (err.isdigit() and 400 <= int(err) < 500 and err != '429'):  # 4xx на конкретный запрос — не про связь
         FAILS[0] += 1
+        FAIL_TIMES[:] = [t for t in FAIL_TIMES if time.time() - t < 3600] + [time.time()]
     raise RuntimeError(f'Ozon API {path}: {err}')
 
 

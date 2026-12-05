@@ -62,6 +62,7 @@ DAILY_TRIES, DAILY_RETRY = 6, 600   # итог за вчера: если Ozon н
 OZON_DOWN_WARN = 3600               # Ozon не отвечает час подряд — один раз пишем в группу
 OZON_NEW_RUNNER = 20 * 60           # Ozon молчит 20 мин — заканчиваем смену раньше, следующая придёт на новом раннере
 OZON_FAILS_NEW_RUNNER = 3           # или 3 запроса подряд не прошли даже с повторами — тоже
+OZON_FAILS_WINDOW = (2, 30 * 60)    # или 2 таких запроса за 30 мин, даже если между ними что-то проходило
 HANDOVER_MAX = 3                    # столько смен подряд можно сразу передать дальше, если Ozon не отвечает на старте
 TG_LIMIT = 4000                     # Telegram режет сообщения длиннее 4096 символов
 # Кто подписывает УПД — только из секрета UPD_SIGNER, в коде нет. Один подписант или список:
@@ -1132,9 +1133,14 @@ def ozon_stuck():
     через секунды на другой машине. Если Ozon лёг целиком, это просто повторится."""
     if STOP.is_set():
         return True
-    silent = time.time() - ozon_data.LAST_OK[0] >= OZON_NEW_RUNNER
-    if silent or ozon_data.FAILS[0] >= OZON_FAILS_NEW_RUNNER:
-        log.warning('ozon %s, ending shift for a fresh runner', 'silent 20 min' if silent else 'failed 3 times in a row')
+    now = time.time()
+    silent = now - ozon_data.LAST_OK[0] >= OZON_NEW_RUNNER
+    recent = sum(now - t < OZON_FAILS_WINDOW[1] for t in ozon_data.FAIL_TIMES)
+    # на здоровом раннере таких сбоев за 6 часов не бывает ни одного (по логам), а на «плохом» 05.12 запросы
+    # то проходили, то падали почти 4 часа, и правило «3 подряд» сработало только к утру
+    if silent or ozon_data.FAILS[0] >= OZON_FAILS_NEW_RUNNER or recent >= OZON_FAILS_WINDOW[0]:
+        log.warning('ozon %s, ending shift for a fresh runner',
+                    'silent 20 min' if silent else 'failed 3 times in a row' if ozon_data.FAILS[0] >= OZON_FAILS_NEW_RUNNER else 'failed twice in 30 min')
         STOP.set()
         return True
     return False
