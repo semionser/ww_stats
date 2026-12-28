@@ -26,18 +26,34 @@ jobs:
       - name: KV namespace
         working-directory: feed-worker
         run: |
-          API="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/storage/kv/namespaces"
-          ID=$(curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$API?per_page=100" | jq -r '.result[] | select(.title=="svr-feed-kv") | .id')
-          if [ -z "$ID" ]; then
-            ID=$(curl -s -X POST -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json" -d '{"title":"svr-feed-kv"}' "$API" | jq -r '.result.id')
+          set -o pipefail
+          ACC=$(printf '%s' "$CLOUDFLARE_ACCOUNT_ID" | tr -d '[:space:]')
+          if ! printf '%s' "$ACC" | grep -Eq '^[0-9a-f]{32}$'; then
+            echo "::error::CLOUDFLARE_ACCOUNT_ID должен быть 32 знака 0-9a-f (Account ID из панели Cloudflare), сейчас длина ${#ACC}"; exit 1
           fi
-          test -n "$ID" && sed -i "s/KV_ID_PLACEHOLDER/$ID/" wrangler.toml
+          echo "CLOUDFLARE_ACCOUNT_ID=$ACC" >> "$GITHUB_ENV"
+          TOK=$(printf '%s' "$CLOUDFLARE_API_TOKEN" | tr -d '[:space:]')
+          API="https://api.cloudflare.com/client/v4/accounts/$ACC/storage/kv/namespaces"
+          cf() { curl -sS -H "Authorization: Bearer $TOK" "$@"; }
+          R=$(cf "$API?per_page=100")
+          if [ "$(printf '%s' "$R" | jq -r '.success')" != "true" ]; then
+            echo "::error::Cloudflare не дал список KV: $(printf '%s' "$R" | jq -c '[.errors[]?|{code,message}]')"; exit 1
+          fi
+          ID=$(printf '%s' "$R" | jq -r '.result[] | select(.title=="svr-feed-kv") | .id')
+          if [ -z "$ID" ]; then
+            R=$(cf -X POST -H "Content-Type: application/json" -d '{"title":"svr-feed-kv"}' "$API")
+            ID=$(printf '%s' "$R" | jq -r '.result.id // empty')
+            [ -n "$ID" ] || { echo "::error::Cloudflare не создал KV: $(printf '%s' "$R" | jq -c '[.errors[]?|{code,message}]')"; exit 1; }
+          fi
+          sed -i "s/KV_ID_PLACEHOLDER/$ID/" wrangler.toml
+          echo "KV готов"
       - name: Deploy
         working-directory: feed-worker
         env:
           FEED_PUSH_TOKEN: ${{ secrets.FEED_PUSH_TOKEN }}
           DEVICE_TOKENS: ${{ secrets.DEVICE_TOKENS }}
         run: |
+          export CLOUDFLARE_API_TOKEN=$(printf '%s' "$CLOUDFLARE_API_TOKEN" | tr -d '[:space:]')
           wrangler deploy > out.txt 2>&1 || { cat out.txt; exit 1; }
           grep -o 'https://[^ ]*workers.dev' out.txt | head -1
           printf '%s' "$FEED_PUSH_TOKEN" | wrangler secret put FEED_PUSH_TOKEN > /dev/null
