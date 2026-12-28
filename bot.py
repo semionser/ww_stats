@@ -27,6 +27,7 @@ if _missing and sys.argv[1:2] != ['test']:
 
 import records
 import ozon_data
+import feed
 from ozon_data import collect, collect_period, collect_summary, call as ozon_call, MSK, NAMES, watch, supplies, supply_states, transit_history, prices, quarantine, SUPPLY_ACTIVE
 from widget import widget_html, top_html
 from render import to_png
@@ -1353,6 +1354,7 @@ def main():
     threading.Thread(target=scheduler, daemon=True).start()
     threading.Thread(target=watcher, daemon=True).start()
     threading.Thread(target=urgent_watch, daemon=True).start()
+    threading.Thread(target=feed.feeder, kwargs={'stop': STOP.is_set}, daemon=True).start()  # сводка для коробочки, если заданы FEED_*
     log.info('bot started')  # имя бота в лог не пишем: логи Actions публичные
     off = None
     end = time.time() + SERVE_SECONDS if SERVE_SECONDS else None

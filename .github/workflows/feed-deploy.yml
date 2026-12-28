@@ -1,0 +1,45 @@
+name: feed-deploy
+# Разворачивает feed-worker (сводка для настольной коробочки) в Cloudflare Workers.
+# Секреты репозитория: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, FEED_PUSH_TOKEN, DEVICE_TOKENS.
+# Запускается вручную или при изменении feed-worker в main. pull_request не используется: форки не получают секреты.
+on:
+  push:
+    branches: [main]
+    paths: ["feed-worker/**", ".github/workflows/feed-deploy.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: feed-deploy
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
+        with: {node-version: "20"}
+      - run: npm i -g wrangler@3.99.0
+      - name: KV namespace
+        working-directory: feed-worker
+        run: |
+          API="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/storage/kv/namespaces"
+          ID=$(curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$API?per_page=100" | jq -r '.result[] | select(.title=="svr-feed-kv") | .id')
+          if [ -z "$ID" ]; then
+            ID=$(curl -s -X POST -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json" -d '{"title":"svr-feed-kv"}' "$API" | jq -r '.result.id')
+          fi
+          test -n "$ID" && sed -i "s/KV_ID_PLACEHOLDER/$ID/" wrangler.toml
+      - name: Deploy
+        working-directory: feed-worker
+        env:
+          FEED_PUSH_TOKEN: ${{ secrets.FEED_PUSH_TOKEN }}
+          DEVICE_TOKENS: ${{ secrets.DEVICE_TOKENS }}
+        run: |
+          wrangler deploy > out.txt 2>&1 || { cat out.txt; exit 1; }
+          grep -o 'https://[^ ]*workers.dev' out.txt | head -1
+          printf '%s' "$FEED_PUSH_TOKEN" | wrangler secret put FEED_PUSH_TOKEN > /dev/null
+          printf '%s' "$DEVICE_TOKENS" | wrangler secret put DEVICE_TOKENS > /dev/null
+          echo "ok"

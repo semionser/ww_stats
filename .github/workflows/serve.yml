@@ -52,6 +52,8 @@ jobs:
           OZON_API_KEY: ${{ secrets.OZON_API_KEY }}
           PRODUCTS_JSON: ${{ secrets.PRODUCTS_JSON }}
           UPD_SIGNER: ${{ secrets.UPD_SIGNER }}
+          FEED_URL: ${{ secrets.FEED_URL }}
+          FEED_PUSH_TOKEN: ${{ secrets.FEED_PUSH_TOKEN }}
           DAILY_TIME: "09:00"
           SERVE_SECONDS: "20700"
           DEMO: ${{ inputs.demo }}
@@ -61,7 +63,7 @@ jobs:
         # по 5–10 минут — всё это время на смене никого не было и команды оставались без ответа.
         # Системные библиотеки для Chromium на раннере GitHub уже есть (там стоит Chrome), install-deps — на всякий случай.
         run: |
-          env -u TELEGRAM_BOT_TOKEN -u OZON_API_KEY -u OZON_CLIENT_ID -u PRODUCTS_JSON -u UPD_SIGNER -u ALLOWED_CHAT_ID -u ALLOWED_USER_IDS \
+          env -u TELEGRAM_BOT_TOKEN -u OZON_API_KEY -u OZON_CLIENT_ID -u PRODUCTS_JSON -u UPD_SIGNER -u ALLOWED_CHAT_ID -u ALLOWED_USER_IDS -u FEED_URL -u FEED_PUSH_TOKEN \
             bash -c 'for i in 1 2 3; do timeout 300 python -m playwright install chromium > pw.log 2>&1 && break; echo "chromium: попытка $i не удалась"; sleep 20; done
                      touch "$RENDER_READY"
                      timeout 900 python -m playwright install-deps chromium > pw-deps.log 2>&1 || echo "chromium deps: не установились"
