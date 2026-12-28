@@ -50,8 +50,12 @@ def feeder(stop=lambda: False):
         return
     time.sleep(60)
     while not stop():
+        t0, fails0 = time.time(), ozon_data.FAILS[0]
         try:
             push(compact(ozon_data.collect()))
         except Exception as e:  # без текста ответа и заголовков: там мог бы оказаться токен
             log.error('feed: %s', type(e).__name__)
+            # сбои Ozon в сводке для коробочки не должны заканчивать смену бота раньше срока
+            ozon_data.FAILS[0] = fails0
+            ozon_data.FAIL_TIMES[:] = [t for t in ozon_data.FAIL_TIMES if t < t0]
         time.sleep(EVERY)
